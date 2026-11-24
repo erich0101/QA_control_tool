@@ -114,30 +114,80 @@ async function buildCurrentStateReportData(runId) {
          ORDER BY id ASC
     `, attachmentParams);
 
+    // Evidencias que quedaron asociadas a un evento de histórico (por ejemplo,
+    // el intento FAIL anterior cuando el TC pasó a OK).
+    const historyAttachmentsRes = await query(`
+        SELECT a.id, h.tc_id, a.file_name, a.mime_type, a.evidence_category
+          FROM qa_attachments a
+          JOIN qa_status_history h ON h.id = a.status_history_id
+         WHERE h.entity_type = 'execution' AND h.run_id = ?
+         ORDER BY a.id ASC
+    `, [runId]);
+
     const evidByExec = {};
     const evidByDef = {};
+    const evidByHistoryTc = {};
+    const uniqueEvidenceIds = new Set();
     let omittedEvidence = 0;
-    for (const attachment of attachmentsRes.rows) {
+
+    async function loadAttachment(attachment, target, key) {
         const ev = await getEvidenceBase64(attachment.id);
         if (!ev) {
             omittedEvidence += 1;
-            continue;
+            return;
         }
+        uniqueEvidenceIds.add(attachment.id);
+        target[key] = target[key] || [];
+        target[key].push({
+            ...ev,
+            attachment_id: attachment.id,
+            category: attachment.evidence_category || 'GENERAL',
+            file_name: attachment.file_name,
+        });
+    }
+
+    for (const attachment of attachmentsRes.rows) {
         if (attachment.execution_id) {
-            evidByExec[attachment.execution_id] = evidByExec[attachment.execution_id] || [];
-            evidByExec[attachment.execution_id].push(ev);
+            await loadAttachment(attachment, evidByExec, attachment.execution_id);
         }
         if (attachment.defect_id) {
-            evidByDef[attachment.defect_id] = evidByDef[attachment.defect_id] || [];
-            evidByDef[attachment.defect_id].push(ev);
+            await loadAttachment(attachment, evidByDef, attachment.defect_id);
         }
+    }
+
+    for (const attachment of historyAttachmentsRes.rows) {
+        await loadAttachment(attachment, evidByHistoryTc, attachment.tc_id);
     }
 
     const tests = tcsRes.rows.map((tc) => {
         const exec = latestExecByTc.get(tc.id) || null;
         const status = exec?.status || 'PENDING';
         const testDefects = exec ? (defectsByExec.get(exec.id) || []) : [];
-        const evidence = exec ? (evidByExec[exec.id] || []) : [];
+        const currentEvidence = exec ? (evidByExec[exec.id] || []) : [];
+        const defectEvidence = testDefects.flatMap((defect) => evidByDef[defect.id] || []);
+        const historyEvidence = evidByHistoryTc[tc.id] || [];
+        const pass = isPass(String(status || '').toUpperCase());
+
+        // El estado OK/PASS se separa de las evidencias del error:
+        // - Histórico + defectos + adjuntos de categoría BUG = error.
+        // - Adjuntos actuales del OK/PASS sin categoría BUG = nuevo estado.
+        const errorRaw = pass
+            ? [...historyEvidence, ...defectEvidence, ...currentEvidence.filter((ev) => ev.category === 'BUG')]
+            : [...historyEvidence, ...defectEvidence, ...currentEvidence];
+        const okRaw = pass
+            ? currentEvidence.filter((ev) => ev.category !== 'BUG')
+            : [];
+
+        const dedupe = (list) => {
+            const seen = new Set();
+            return list.filter((ev) => {
+                const key = ev.attachment_id ?? ev.data;
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+        };
+
         return {
             ...tc,
             execution: exec,
@@ -148,7 +198,9 @@ async function buildCurrentStateReportData(runId) {
             obtained_result: exec?.obtained_result || '',
             defects: testDefects,
             open_defects: testDefects.filter((defect) => isOpenDefect(defect.status)),
-            evidence,
+            evidence: dedupe([...currentEvidence, ...defectEvidence, ...historyEvidence]),
+            ok_evidence: dedupe(okRaw),
+            error_evidence: dedupe(errorRaw),
         };
     });
 
@@ -167,8 +219,7 @@ async function buildCurrentStateReportData(runId) {
     const evaluated = counts.OK + counts.FAIL + counts.WARNING;
     const acceptanceTotalPct = total > 0 ? Math.round((counts.OK / total) * 100) : null;
     const acceptanceEvaluatedPct = evaluated > 0 ? Math.round((counts.OK / evaluated) * 100) : null;
-    const evidenceCount = Object.values(evidByExec).reduce((acc, list) => acc + list.length, 0)
-        + Object.values(evidByDef).reduce((acc, list) => acc + list.length, 0);
+    const evidenceCount = uniqueEvidenceIds.size;
     const testByExec = new Map(
         tests.filter((test) => test.execution).map((test) => [test.execution.id, test]),
     );

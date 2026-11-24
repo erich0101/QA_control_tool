@@ -63,11 +63,16 @@ function distributionBar(counts, total) {
     </div>`;
 }
 
-function evidenceBlock(evidence, maxWidth = 170) {
+function evidenceSection(title, evidence, tone = 'neutral', maxWidth = 170) {
     if (!evidence || evidence.length === 0) return '';
-    return `<details style="margin-top:6px;">
-        <summary style="cursor:pointer;font-size:.64rem;font-weight:800;color:#6b7280;text-transform:uppercase;">Adjuntos (${evidence.length})</summary>
-        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
+    const palette = tone === 'ok'
+        ? { bg: '#f0fdf4', border: '#bbf7d0', title: '#15803d' }
+        : tone === 'error'
+            ? { bg: '#fef2f2', border: '#fecaca', title: '#b91c1c' }
+            : { bg: '#f9fafb', border: '#e5e7eb', title: '#4b5563' };
+    return `<details style="margin-top:6px;border:1px solid ${palette.border};background:${palette.bg};border-radius:6px;">
+        <summary style="cursor:pointer;padding:5px 8px;font-size:.64rem;font-weight:800;color:${palette.title};text-transform:uppercase;">${esc(title)} (${evidence.length})</summary>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;padding:0 6px 6px;">
             ${evidence.map((ev) => evidenceHTML(ev, maxWidth)).join('')}
         </div>
     </details>`;
@@ -101,7 +106,14 @@ function renderTest(test) {
             ${test.obtained_result ? `<div style="font-size:.72rem;margin-top:3px;"><strong>Obtenido:</strong> ${esc(test.obtained_result)}</div>` : ''}
             ${test.observations ? `<div style="font-size:.72rem;margin-top:2px;"><strong>Observaciones:</strong> ${esc(test.observations)}</div>` : ''}
             ${renderDefects(test.defects)}
-            ${evidenceBlock(test.evidence)}
+            ${['OK', 'PASS'].includes(String(test.status || '').toUpperCase())
+                ? `${evidenceSection('Evidencias del estado OK / PASS', test.ok_evidence, 'ok')}
+                   ${evidenceSection('Evidencias del error / intento anterior', test.error_evidence, 'error')}`
+                : `${evidenceSection('Evidencias del error', test.error_evidence, 'error')}
+                   ${evidenceSection('Evidencias del estado OK / PASS', test.ok_evidence, 'ok')}`}
+            ${(!test.ok_evidence || test.ok_evidence.length === 0) && (!test.error_evidence || test.error_evidence.length === 0)
+                ? '<div style="margin-top:6px;font-size:.66rem;color:#9ca3af;">Sin evidencias adjuntas para este TC.</div>'
+                : ''}
         </div>
     </details>`;
 }
