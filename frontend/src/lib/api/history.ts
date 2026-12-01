@@ -1,6 +1,24 @@
 import { apiFetch } from './client';
 import type { Defect, HistoryPage, TestRun } from './types';
 
+export interface RunFailure {
+  execution_id: number;
+  tc_id: number;
+  tc_key?: string | null;
+  tc_title?: string | null;
+  status: string;
+  tester?: string | null;
+  executed_at?: string | null;
+}
+
+export interface CreateDefectInput {
+  execution_id: number;
+  title: string;
+  description?: string;
+  severity?: string;
+  project_id?: number;
+}
+
 export const historyApi = {
   listRuns: (projectId: number, page = 1, limit = 50) =>
     apiFetch<HistoryPage>('/api/history', {
@@ -8,7 +26,13 @@ export const historyApi = {
     }),
 
   runBugs: (runId: number) =>
-    apiFetch<{ bugs: Defect[] }>(`/api/runs/${runId}/bugs`),
+    apiFetch<{ bugs: Defect[]; failures: RunFailure[] }>(`/api/runs/${runId}/bugs`),
+
+  createDefect: (input: CreateDefectInput) =>
+    apiFetch<{ ok: true; defect_id: number }>('/api/defects', {
+      method: 'POST',
+      body: input,
+    }),
 
   /** Crea un ciclo de retesting con los tests que fallaron/bloquearon. */
   retest: (runId: number) =>

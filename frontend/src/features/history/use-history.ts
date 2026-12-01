@@ -48,7 +48,10 @@ export function useRunBugs(runId: number | null) {
     queryKey: queryKeys.runBugs(runId),
     queryFn: () => historyApi.runBugs(runId as number),
     enabled: runId != null,
-    select: (data) => data.bugs ?? [],
+    select: (data) => ({
+      bugs: data.bugs ?? [],
+      failures: data.failures ?? [],
+    }),
     staleTime: 60_000,
   });
 }
@@ -78,6 +81,18 @@ export function useHistoryMutations(projectId: number | null) {
     onError: (error: Error) => toast.error(error.message),
   });
 
+  const createDefect = useMutation({
+    mutationFn: (input: Parameters<typeof historyApi.createDefect>[0]) =>
+      historyApi.createDefect(input),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['run-bugs'] });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.defects(projectId) });
+      await queryClient.invalidateQueries({ queryKey: ['defect-status-history'] });
+      toast.success('Defecto reportado para el FAIL');
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
   const setStatus = useMutation({
     mutationFn: ({ id, status }: { id: number; status: string }) =>
       defectsApi.setStatus(id, status),
@@ -95,5 +110,5 @@ export function useHistoryMutations(projectId: number | null) {
     onError: (error: Error) => toast.error(error.message),
   });
 
-  return { retest, dismiss, setStatus };
+  return { retest, dismiss, setStatus, createDefect };
 }

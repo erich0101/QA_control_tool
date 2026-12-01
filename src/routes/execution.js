@@ -137,7 +137,22 @@ runsRouter.get('/:id/bugs', requireAuth, async (req, res) => {
             ...historical.filter((bug) => !seen.has(bug.id)),
         ];
 
-        res.json({ bugs: merged });
+        // FAIL/WARNING sin defecto: el modal debe mostrar que hay resultados
+        // fallidos pendientes de reportar, no un vacío engañoso.
+        const failuresRes = await query(`
+            SELECT e.id AS execution_id, e.tc_id, tc.key_id AS tc_key,
+                   tc.title AS tc_title, e.status, e.tester, e.executed_at
+              FROM qa_executions e
+              JOIN qa_test_cases tc ON tc.id = e.tc_id
+             WHERE e.run_id = ?
+               AND e.status IN ('FAIL', 'WARNING')
+               AND NOT EXISTS (
+                   SELECT 1 FROM qa_defects d WHERE d.execution_id = e.id
+               )
+             ORDER BY e.id DESC
+        `, [runId]);
+
+        res.json({ bugs: merged, failures: failuresRes.rows });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

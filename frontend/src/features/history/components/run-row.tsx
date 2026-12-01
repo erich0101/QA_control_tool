@@ -128,8 +128,8 @@ export function RunRow({ run, onViewBugs, onRetest, isRetesting }: RunRowProps) 
           variant="ghost"
           size="icon-sm"
           aria-label="Ver defectos"
-          title="Ver defectos"
-          disabled={fail === 0 && block === 0}
+          title="Ver defectos y FAIL pendientes"
+          disabled={fail === 0 && block === 0 && warn === 0}
           onClick={() => onViewBugs(run)}
         >
           <Bug />
