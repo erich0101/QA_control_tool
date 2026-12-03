@@ -494,6 +494,50 @@ ${bug.evidences.map(f => `- ${f}`).join('\n')}
         return data.issues || [];
     },
 
+    // Igual que searchIssues pero paginando con nextPageToken: el endpoint
+    // /search/jql devuelve como máximo 100 issues por request.
+    async searchAllIssues(userCredentials, domain, jql, extraFields = [], maxPages = 50) {
+        const auth = Buffer.from(`${userCredentials.jira_user_email}:${decrypt(userCredentials.encrypted_token)}`).toString('base64');
+        const baseUrl = domain.replace(/\/$/, '');
+        const url = `${baseUrl}/rest/api/3/search/jql`;
+
+        let fields;
+        if (extraFields.includes('*all')) {
+            fields = ['*all'];
+        } else {
+            const defaultFields = ["summary", "status", "assignee", "reporter", "created", "parent", "priority", "resolutiondate", "updated", "project"];
+            fields = [...new Set([...defaultFields, ...extraFields])];
+        }
+
+        const issues = [];
+        let nextPageToken = null;
+        for (let page = 0; page < maxPages; page++) {
+            const body = { jql, fields, maxResults: 100, fieldsByKeys: false };
+            if (nextPageToken) body.nextPageToken = nextPageToken;
+
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Basic ${auth}`,
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(body)
+            });
+
+            if (!res.ok) {
+                const error = await res.text();
+                throw new Error(`Error de Jira JQL: ${error}`);
+            }
+
+            const data = await res.json();
+            issues.push(...(data.issues || []));
+            nextPageToken = data.nextPageToken || null;
+            if (data.isLast || !nextPageToken) break;
+        }
+        return issues;
+    },
+
     async getIssueComments(userCredentials, domain, issueKey) {
         const auth = Buffer.from(`${userCredentials.jira_user_email}:${decrypt(userCredentials.encrypted_token)}`).toString('base64');
         const baseUrl = domain.replace(/\/$/, '');
