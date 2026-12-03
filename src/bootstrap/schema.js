@@ -281,6 +281,9 @@ await query(`ALTER TABLE qa_defects ADD COLUMN IF NOT EXISTS observations TEXT`)
         `);
         // Hallazgos creados dentro de una sesión exploratoria (sin ejecución).
         await query(`ALTER TABLE qa_defects ADD COLUMN IF NOT EXISTS exploratory_run_id INTEGER REFERENCES qa_test_runs(id) ON DELETE CASCADE`);
+        // HU a la que pertenece un hallazgo (para agruparlos dentro de la sesión).
+        await query(`ALTER TABLE qa_defects ADD COLUMN IF NOT EXISTS us_id INTEGER REFERENCES qa_user_stories(id) ON DELETE SET NULL`);
+        await query(`CREATE INDEX IF NOT EXISTS idx_defects_us_id ON qa_defects (us_id) WHERE us_id IS NOT NULL`);
         // Métricas de sesiones exploratorias (persistidas en PG, no SQLite)
         await query(`ALTER TABLE qa_test_runs ADD COLUMN IF NOT EXISTS total_flows INTEGER DEFAULT 0`);
         await query(`ALTER TABLE qa_test_runs ADD COLUMN IF NOT EXISTS ok_count INTEGER DEFAULT 0`);

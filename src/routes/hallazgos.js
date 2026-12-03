@@ -16,7 +16,8 @@ router.get('/', requireAuth, async (req, res) => {
             SELECT d.id, d.title, d.description, d.severity, d.status, d.steps_to_reproduce,
                    d.expected_result, d.actual_result, d.frequency, d.business_impact,
                    d.assigned_to, d.jira_key, d.jira_url, d.jira_epic_key, d.project_id,
-                   d.component, d.exploratory_run_id,
+                   d.component, d.exploratory_run_id, d.us_id,
+                   us.key_id as us_key, us.title as us_title,
                    d.created_by, d.created_at,
                    d.preconditions, d.observations,
                    assignee.name as assignee_name,
@@ -33,6 +34,7 @@ router.get('/', requireAuth, async (req, res) => {
             LEFT JOIN qa_hallazgo_tc ht ON d.id = ht.hallazgo_id
             LEFT JOIN qa_hallazgo_bug hb ON d.id = hb.hallazgo_id
             LEFT JOIN qa_test_cases origin_tc ON ht.tc_id = origin_tc.id
+            LEFT JOIN qa_user_stories us ON us.id = d.us_id
             LEFT JOIN qa_users assignee ON d.assigned_to = assignee.id
             LEFT JOIN qa_users reporter ON d.created_by = reporter.id
             WHERE d.project_id = ? AND d.execution_id IS NULL
@@ -51,7 +53,7 @@ router.post('/', requireAuth, async (req, res) => {
         if (!(await checkPermission(req.user.id, 'can_create_cu')) && req.user.role !== 'Admin' && req.user.role !== 'Analista QA') {
             return res.status(403).json({ error: 'Permisos insuficientes' });
         }
-        const { project_id, title, description, severity, steps_to_reproduce, expected_result, actual_result, frequency, business_impact, preconditions, observations, assigned_to, jira_epic_key, component, exploratory_run_id } = req.body;
+        const { project_id, title, description, severity, steps_to_reproduce, expected_result, actual_result, frequency, business_impact, preconditions, observations, assigned_to, jira_epic_key, component, exploratory_run_id, us_id } = req.body;
         if (!project_id || !title) return res.status(400).json({ error: 'project_id y title son requeridos' });
 
         // Hallazgo creado desde una sesión exploratoria: se valida que el run
@@ -77,10 +79,25 @@ router.post('/', requireAuth, async (req, res) => {
             runId = runRes.rows[0].id;
         }
 
+        // HU opcional: si viene, debe pertenecer al mismo proyecto del hallazgo.
+        let usId = null;
+        if (us_id !== undefined && us_id !== null && us_id !== '') {
+            const usRes = await query(`
+                SELECT us.id
+                  FROM qa_user_stories us
+                  JOIN qa_use_cases uc ON uc.id = us.use_case_id
+                 WHERE us.id = ? AND uc.project_id = ?
+            `, [us_id, project_id]);
+            if (usRes.rows.length === 0) {
+                return res.status(400).json({ error: 'La HU indicada no pertenece al proyecto' });
+            }
+            usId = Number(us_id);
+        }
+
         const result = await query(
-            `INSERT INTO qa_defects (project_id, title, description, severity, steps_to_reproduce, expected_result, actual_result, frequency, business_impact, preconditions, observations, assigned_to, jira_epic_key, component, status, created_by, exploratory_run_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)`,
-            [project_id, title, description || '', severity || 'Media', steps_to_reproduce || '', expected_result || '', actual_result || '', frequency || 'Siempre', business_impact || '', preconditions || '', observations || '', assigned_to || null, jira_epic_key || '', component || '', req.user.id, runId]
+            `INSERT INTO qa_defects (project_id, title, description, severity, steps_to_reproduce, expected_result, actual_result, frequency, business_impact, preconditions, observations, assigned_to, jira_epic_key, component, status, created_by, exploratory_run_id, us_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)`,
+            [project_id, title, description || '', severity || 'Media', steps_to_reproduce || '', expected_result || '', actual_result || '', frequency || 'Siempre', business_impact || '', preconditions || '', observations || '', assigned_to || null, jira_epic_key || '', component || '', req.user.id, runId, usId]
         );
         try {
             await recordStatusChange({
@@ -103,7 +120,7 @@ router.post('/', requireAuth, async (req, res) => {
 
 router.put('/:id', requireAuth, async (req, res) => {
     try {
-        const { title, description, severity, steps_to_reproduce, expected_result, actual_result, frequency, business_impact, preconditions, observations, assigned_to, jira_epic_key, component } = req.body;
+        const { title, description, severity, steps_to_reproduce, expected_result, actual_result, frequency, business_impact, preconditions, observations, assigned_to, jira_epic_key, component, us_id } = req.body;
         const fields = [];
         const params = [];
         ['title', 'description', 'severity', 'steps_to_reproduce', 'expected_result', 'actual_result', 'frequency', 'business_impact', 'preconditions', 'observations', 'assigned_to', 'jira_epic_key', 'component'].forEach(f => {
@@ -112,6 +129,28 @@ router.put('/:id', requireAuth, async (req, res) => {
                 params.push(req.body[f]);
             }
         });
+
+        // HU: se puede asignar, cambiar o quitar (null / vacío).
+        if (us_id !== undefined) {
+            if (us_id === null || us_id === '') {
+                fields.push('us_id = ?');
+                params.push(null);
+            } else {
+                const usCheck = await query(`
+                    SELECT us.id
+                      FROM qa_user_stories us
+                      JOIN qa_use_cases uc ON uc.id = us.use_case_id
+                      JOIN qa_defects d ON d.project_id = uc.project_id
+                     WHERE us.id = ? AND d.id = ?
+                `, [us_id, req.params.id]);
+                if (usCheck.rows.length === 0) {
+                    return res.status(400).json({ error: 'La HU indicada no pertenece al proyecto del hallazgo' });
+                }
+                fields.push('us_id = ?');
+                params.push(Number(us_id));
+            }
+        }
+
         if (fields.length === 0) return res.status(400).json({ error: 'Sin campos para actualizar' });
         params.push(req.params.id);
         await query(`UPDATE qa_defects SET ${fields.join(', ')} WHERE id = ? AND execution_id IS NULL`, params);

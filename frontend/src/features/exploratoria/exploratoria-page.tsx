@@ -13,7 +13,7 @@ import { useUiStore } from '@/stores/ui';
 import { useSessionStore } from '@/stores/session';
 import { useTeam } from '@/features/team/use-team';
 import { useProjectUserStories } from '@/features/use-cases/use-use-cases';
-import { AddFlowDialog, AddHallazgoDialog, StartSessionDialog } from './components/session-dialogs';
+import { AddFlowDialog, AddHallazgoDialog, ImportFlowsDialog, StartSessionDialog } from './components/session-dialogs';
 import { StatusReportDialog } from './components/status-report-dialog';
 import { ExtendDeadlineDialog } from './components/extend-deadline-dialog';
 import { EditDatesDialog } from './components/edit-dates-dialog';
@@ -44,6 +44,7 @@ export function ExploratoriaPage() {
   const [datesOpen, setDatesOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [flowForm, setFlowForm] = useState<{
     mode: 'create' | 'edit';
     flow?: ExploratoryFlow;
@@ -51,6 +52,8 @@ export function ExploratoriaPage() {
   const [hallazgoForm, setHallazgoForm] = useState<{
     mode: 'create' | 'edit';
     hallazgo?: ExploratoryHallazgo;
+    /** HU preseleccionada cuando el alta viene desde un bloque de HU. */
+    usId?: number | null;
   } | null>(null);
 
   const status = subTab === 'active' ? 'RUNNING' : 'FINISHED';
@@ -97,6 +100,7 @@ export function ExploratoriaPage() {
     setDeadlineOpen(false);
     setDatesOpen(false);
     setBlockOpen(false);
+    setImportOpen(false);
     setFlowForm(null);
     setHallazgoForm(null);
     setParams(
@@ -359,7 +363,8 @@ export function ExploratoriaPage() {
               isBlockPending={mutations.startBlock.isPending || mutations.endBlock.isPending}
               onBack={() => patchParams({ run: null })}
               onAddFlow={() => setFlowForm({ mode: 'create' })}
-              onAddHallazgo={() => setHallazgoForm({ mode: 'create' })}
+              onImportFlows={() => setImportOpen(true)}
+              onAddHallazgo={(usId) => setHallazgoForm({ mode: 'create', usId: usId ?? null })}
               canAddHallazgo={canAddHallazgo}
               onFinish={() => handleFinish(detail.run.id)}
               onAssignTester={(tcId, userId) =>
@@ -460,6 +465,8 @@ export function ExploratoriaPage() {
               : mutations.updateHallazgo.isPending
           }
           initial={hallazgoForm.hallazgo}
+          defaultUsId={hallazgoForm.mode === 'create' ? (hallazgoForm.usId ?? null) : null}
+          userStories={userStories}
           evidence={hallazgoForm.mode === 'edit' ? hallazgoEvidence : []}
           isEvidenceLoading={hallazgoEvidenceLoading}
           isEvidenceUploading={mutations.uploadHallazgoEvidence.isPending}
@@ -536,6 +543,17 @@ export function ExploratoriaPage() {
           isPending={mutations.renameSession.isPending}
           onSubmit={async (values) => {
             await mutations.renameSession.mutateAsync({ id: detail.run.id, name: values.name });
+          }}
+        />
+      ) : null}
+
+      {detail ? (
+        <ImportFlowsDialog
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          isPending={mutations.importFlows.isPending}
+          onSubmit={async (file) => {
+            await mutations.importFlows.mutateAsync({ id: detail.run.id, file });
           }}
         />
       ) : null}

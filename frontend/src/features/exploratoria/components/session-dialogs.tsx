@@ -325,6 +325,8 @@ export interface HallazgoDraftInput {
   steps_to_reproduce: string;
   expected_result: string;
   actual_result: string;
+  /** HU a la que pertenece el hallazgo (opcional). */
+  us_id?: number | null;
 }
 
 /**
@@ -343,6 +345,8 @@ export function AddHallazgoDialog({
   isPending,
   onSubmit,
   initial,
+  defaultUsId = null,
+  userStories = [],
   evidence = [],
   isEvidenceLoading,
   isEvidenceUploading,
@@ -356,6 +360,10 @@ export function AddHallazgoDialog({
   onSubmit: (values: HallazgoDraftInput, files?: HallazgoEvidenceDraft[]) => Promise<void>;
   /** Si viene un hallazgo, el diálogo edita en vez de crear. */
   initial?: ExploratoryHallazgo | null;
+  /** HU preseleccionada cuando el alta se dispara desde un bloque de HU. */
+  defaultUsId?: number | null;
+  /** HUs del proyecto para asociar el hallazgo a un bloque. */
+  userStories?: Array<{ id: number; key_id: string; title: string; use_case_title?: string | null }>;
   /** Evidencias ya guardadas (solo edición). */
   evidence?: EvidenceItem[];
   isEvidenceLoading?: boolean;
@@ -367,13 +375,14 @@ export function AddHallazgoDialog({
   const [pending, setPending] = useState<File[]>([]);
   const [category, setCategory] = useState('BUG');
   const fileRef = useRef<HTMLInputElement>(null);
-  const { register, handleSubmit, reset, setValue, watch, formState } = useForm<{
+  const { register, handleSubmit, reset, setValue, watch, control, formState } = useForm<{
     title: string;
     description: string;
     severity: string;
     steps: string;
     expected: string;
     actual: string;
+    us_id: string;
   }>({
     defaultValues: {
       title: '',
@@ -382,6 +391,7 @@ export function AddHallazgoDialog({
       steps: '',
       expected: '',
       actual: '',
+      us_id: '',
     },
   });
 
@@ -394,10 +404,24 @@ export function AddHallazgoDialog({
       steps: initial?.steps_to_reproduce ?? '',
       expected: initial?.expected_result ?? '',
       actual: initial?.actual_result ?? '',
+      us_id: initial?.us_id
+        ? String(initial.us_id)
+        : defaultUsId
+          ? String(defaultUsId)
+          : '',
     });
     setPending([]);
     setCategory('BUG');
-  }, [open, initial, reset]);
+  }, [open, initial, defaultUsId, reset]);
+
+  const storyOptions = [
+    { value: '', label: 'Sin HU (queda en “Sin vincular”)' },
+    ...userStories.map((story) => ({
+      value: String(story.id),
+      label: `${story.key_id} · ${story.title}`,
+      description: story.use_case_title ?? undefined,
+    })),
+  ];
 
   const addFiles = (files: FileList | null) => {
     if (!files) return;
@@ -417,6 +441,7 @@ export function AddHallazgoDialog({
         steps_to_reproduce: values.steps.trim(),
         expected_result: values.expected.trim(),
         actual_result: values.actual.trim(),
+        us_id: values.us_id ? Number(values.us_id) : null,
       },
       pending.map((file) => ({ file, category })),
     );
@@ -441,7 +466,7 @@ export function AddHallazgoDialog({
           <DialogDescription>
             {isEdit
               ? 'Actualizá los datos del hallazgo y adjuntá evidencias. Los cambios se ven en todo el proyecto.'
-              : 'Se guarda como hallazgo del proyecto, asociado a esta sesión exploratoria. Podés adjuntar capturas antes de crear el ticket en Jira.'}
+              : 'Se guarda como hallazgo del proyecto, asociado a esta sesión exploratoria. Si elegís una HU, queda dentro de su bloque y ordenado por fecha.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -464,6 +489,28 @@ export function AddHallazgoDialog({
                 options={HALLZGO_SEVERITIES.map((value) => ({ value, label: value }))}
               />
             </Field>
+
+            <Controller
+              control={control}
+              name="us_id"
+              render={({ field }) => (
+                <Field
+                  label="HU vinculada"
+                  htmlFor="hallazgo-us"
+                  hint="Opcional. Si la elegís, el hallazgo se muestra dentro de ese bloque de HU."
+                >
+                  <Combobox
+                    id="hallazgo-us"
+                    value={field.value}
+                    onValueChange={field.onChange}
+                    placeholder="Sin HU"
+                    searchPlaceholder="Buscar HU…"
+                    aria-label="HU vinculada al hallazgo"
+                    options={storyOptions}
+                  />
+                </Field>
+              )}
+            />
 
             <Field label="Descripción" htmlFor="hallazgo-description">
               <Textarea
@@ -589,6 +636,119 @@ export function AddHallazgoDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ImportFlowsDialog({
+  open,
+  onOpenChange,
+  isPending,
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  isPending?: boolean;
+  onSubmit: (file: File) => Promise<unknown>;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setFile(null);
+      setError(null);
+    }
+  }, [open]);
+
+  const submit = async () => {
+    if (!file) {
+      setError('Seleccioná un archivo .xlsx o .csv');
+      return;
+    }
+    setError(null);
+    try {
+      await onSubmit(file);
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo importar el archivo');
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Importar flujos</DialogTitle>
+          <DialogDescription>
+            Se crea un flujo por fila en la sesión y se vincula la HU por key_id si existe en
+            el proyecto.
+          </DialogDescription>
+        </DialogHeader>
+
+        <DialogBody className="space-y-4">
+          <div className="rounded-lg border border-border bg-surface-2 p-3 text-caption text-fg-muted">
+            <p className="font-semibold text-fg">Columnas leídas</p>
+            <p>
+              <strong>Escenario</strong>, <strong>Pasos</strong>,{' '}
+              <strong>Resultado Esperado</strong> y <strong>HU / Requerimiento</strong>{' '}
+              (opcional).
+            </p>
+            <p className="mt-1">
+              Las demás columnas se ignoran. Si la HU no existe en el proyecto, el flujo se
+              importa sin vínculo.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border bg-surface-2 p-3">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload />
+              Seleccionar archivo
+            </Button>
+            <span className="text-footnote text-fg-muted">
+              {file ? file.name : 'Formatos: .xlsx o .csv'}
+            </span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="hidden"
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+                event.target.value = '';
+                setError(null);
+              }}
+            />
+          </div>
+
+          {error ? (
+            <div className="rounded-md border border-fail/30 bg-fail-soft px-3 py-2 text-footnote text-fail">
+              {error}
+            </div>
+          ) : null}
+        </DialogBody>
+
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            loading={isPending}
+            disabled={!file}
+            onClick={submit}
+          >
+            Importar
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

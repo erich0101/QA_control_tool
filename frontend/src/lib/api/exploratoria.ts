@@ -43,6 +43,27 @@ export const exploratoriaApi = {
       body: input,
     }),
 
+  /**
+   * Importa flujos desde Excel/CSV. Columnas: Escenario, Pasos,
+   * Resultado Esperado y HU / Requerimiento (opcional). La HU se vincula
+   * por key_id si existe en el proyecto.
+   */
+  importFlows: (runId: number, file: File) => {
+    const formData = new FormData();
+    formData.append('xlsx', file);
+    return apiFetch<{
+      ok: true;
+      imported: number;
+      linked_hus: number;
+      total_rows: number;
+      warnings?: string[];
+      errors?: string[];
+    }>(`/api/explorations/sessions/${runId}/import-flows`, {
+      method: 'POST',
+      body: formData,
+    });
+  },
+
   executeFlow: (tcId: number, input: ExecuteFlowInput) =>
     apiFetch<{ ok: true; execution_id?: number; defect_ids?: number[] }>(
       `/api/explorations/flows/${tcId}/execute`,

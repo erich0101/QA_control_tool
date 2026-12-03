@@ -269,6 +269,10 @@ export interface Hallazgo {
   origin_tc_id?: number | null;
   origin_tc_key?: string | null;
   origin_tc_title?: string | null;
+  /** HU a la que pertenece el hallazgo (opcional). */
+  us_id?: number | null;
+  us_key?: string | null;
+  us_title?: string | null;
   [key: string]: unknown;
 }
 
@@ -457,6 +461,10 @@ export interface ExploratoryHallazgo {
   created_by?: number | null;
   reporter_name?: string | null;
   assignee_name?: string | null;
+  /** HU a la que pertenece el hallazgo (agrupación dentro de la sesión). */
+  us_id?: number | null;
+  us_key?: string | null;
+  us_title?: string | null;
   /** Cantidad de evidencias adjuntas (qa_attachments por defect_id). */
   evidence_count?: number;
 }

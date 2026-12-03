@@ -1827,8 +1827,8 @@ export const ExploratoriaTab = {
                     <div style="font-size: 0.78rem; font-weight: 600; color: var(--apple-label); margin-bottom: 8px;">Formato esperado</div>
                     <div style="font-size: 0.72rem; color: var(--apple-label-secondary); line-height: 1.5;">
                         El sistema extraerá automáticamente las columnas:<br>
-                        <b>Escenario</b> (título), <b>Pasos</b>, <b>Resultado Esperado</b><br>
-                        <span style="opacity: 0.7;">Las demás columnas del archivo serán ignoradas.</span>
+                        <b>Escenario</b> (título), <b>Pasos</b>, <b>Resultado Esperado</b> y <b>HU / Requerimiento</b> (opcional)<br>
+                        <span style="opacity: 0.7;">La HU se vincula por key_id si existe en el proyecto; si no, el flujo se importa sin HU. Las demás columnas del archivo serán ignoradas.</span>
                     </div>
                 </div>
                 <div id="expl-import-drop" style="border: 2px dashed var(--apple-separator); border-radius: var(--apple-radius-md); padding: 30px; text-align: center; cursor: pointer; transition: all 0.2s;">

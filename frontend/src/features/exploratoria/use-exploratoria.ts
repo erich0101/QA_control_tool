@@ -94,6 +94,27 @@ export function useExploratoriaMutations(projectId: number | null, runId: number
     onError: (error: Error) => toast.error(error.message),
   });
 
+  /** Importa flujos desde Excel/CSV y vincula la HU por key_id. */
+  const importFlows = useMutation({
+    mutationFn: ({ id, file }: { id: number; file: File }) =>
+      exploratoriaApi.importFlows(id, file),
+    onSuccess: async (result) => {
+      await invalidateAll();
+      const linked = result.linked_hus
+        ? ` · ${result.linked_hus} con HU vinculada`
+        : '';
+      toast.success(
+        `${result.imported} flujo${result.imported === 1 ? '' : 's'} importado${result.imported === 1 ? '' : 's'}${linked}`,
+      );
+      if (result.warnings?.length) {
+        toast.warning(`${result.warnings.length} fila(s) sin vínculo de HU`, {
+          description: result.warnings.slice(0, 3).join(' '),
+        });
+      }
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
   /** Editar el TC de un flujo (título, pasos y resultado esperado). */
   const updateFlow = useMutation({
     mutationFn: ({
@@ -310,6 +331,7 @@ export function useExploratoriaMutations(projectId: number | null, runId: number
       steps_to_reproduce?: string;
       expected_result?: string;
       actual_result?: string;
+      us_id?: number | null;
     }) =>
       hallazgosApi.create({
         project_id: projectId as number,
@@ -381,6 +403,7 @@ export function useExploratoriaMutations(projectId: number | null, runId: number
         steps_to_reproduce?: string;
         expected_result?: string;
         actual_result?: string;
+        us_id?: number | null;
       };
     }) => hallazgosApi.update(id, patch),
     onSuccess: async () => {
@@ -404,6 +427,7 @@ export function useExploratoriaMutations(projectId: number | null, runId: number
   return {
     startSession,
     addFlow,
+    importFlows,
     updateFlow,
     removeFlow,
     executeFlow,

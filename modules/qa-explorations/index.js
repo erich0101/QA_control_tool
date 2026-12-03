@@ -262,10 +262,12 @@ router.get('/sessions/:runId', async (req, res) => {
             `SELECT d.id, d.title, d.description, d.severity, d.status, d.created_at,
                     d.steps_to_reproduce, d.expected_result, d.actual_result,
                     d.jira_key, d.jira_url, d.assigned_to, d.created_by,
+                    d.us_id, us.key_id AS us_key, us.title AS us_title,
                     (SELECT COUNT(*) FROM qa_attachments a WHERE a.defect_id = d.id) AS evidence_count,
                     reporter.name AS reporter_name,
                     assignee.name AS assignee_name
                FROM qa_defects d
+               LEFT JOIN qa_user_stories us ON us.id = d.us_id
                LEFT JOIN qa_users reporter ON reporter.id = d.created_by
                LEFT JOIN qa_users assignee ON assignee.id = d.assigned_to
               WHERE d.exploratory_run_id = ? AND d.execution_id IS NULL
@@ -650,7 +652,9 @@ router.post('/sessions/:runId/finish', async (req, res) => {
 
 // ── POST /api/explorations/sessions/:runId/import-flows ──────────────────────
 // Importa flujos exploratorios desde un archivo Excel (mismo formato que import-dual).
-// Extrae solo: Escenario (title), Pasos (steps), Resultado Esperado (expected_result).
+// Extrae: Escenario (title), Pasos (steps), Resultado Esperado (expected_result) y,
+// opcionalmente, HU / Requerimiento para vincular el TC a una HU del proyecto por
+// key_id (case-insensitive). Si la HU no existe, el flujo se importa sin vínculo.
 // Ignora el resto de columnas del archivo.
 router.post('/sessions/:runId/import-flows', upload.single('xlsx'), async (req, res) => {
     try {
@@ -709,6 +713,12 @@ router.post('/sessions/:runId/import-flows', upload.single('xlsx'), async (req, 
         const colTitle = tryFindColIndex(headers, ['escenario']);
         const colSteps = tryFindColIndex(headers, ['paso']);
         const colExpected = tryFindColIndex(headers, ['resultado esperado']);
+        // Columna opcional de HU: "HU / Requerimiento", "HU", "Requerimiento",
+        // "Historia de Usuario". Si no existe, los flujos se importan sin vínculo.
+        let colHu = tryFindColIndex(headers, ['hu / requerimiento']);
+        if (colHu === -1) colHu = tryFindColIndex(headers, ['hu']);
+        if (colHu === -1) colHu = tryFindColIndex(headers, ['requerimiento']);
+        if (colHu === -1) colHu = tryFindColIndex(headers, ['historia']);
 
         if (colTitle === -1) {
             return res.status(400).json({
@@ -716,6 +726,46 @@ router.post('/sessions/:runId/import-flows', upload.single('xlsx'), async (req, 
                 detalle: 'El archivo debe tener una columna que contenga "Escenario" para los títulos de los flujos'
             });
         }
+
+        // Mapa de HUs del proyecto para resolver el vínculo por key_id.
+        // Se resuelve contra todo el proyecto (no solo el CU de la suite
+        // Exploratoria) porque un flujo puede referenciar una HU de otro CU.
+        const huByKey = new Map();
+        if (colHu !== -1) {
+            const huRes = await query(
+                `SELECT us.id, us.key_id
+                   FROM qa_user_stories us
+                   JOIN qa_use_cases uc ON uc.id = us.use_case_id
+                  WHERE uc.project_id = ?`,
+                [run.project_id]
+            );
+            for (const hu of huRes.rows) {
+                if (hu.key_id) huByKey.set(String(hu.key_id).trim().toUpperCase(), hu.id);
+            }
+        }
+
+        // Normaliza una key de HU: quita escapes de markdown (HU\_SGINC\_02\_bis),
+        // comillas/asteriscos/backticks de los extremos y pasa a mayúsculas.
+        const cleanHuKey = (value) => String(value ?? '')
+            .replace(/\\/g, '')
+            .replace(/^[\s*`"']+|[\s*`"'.]+$/g, '')
+            .toUpperCase();
+
+        // Resuelve la HU de una celda. Acepta la key sola o con título
+        // ("HU_SGINC_02_bis - Grilla cargas") y devuelve la primera key
+        // existente en el proyecto. Si no hay match, id = null.
+        const resolveHuId = (cell) => {
+            const raw = String(cell ?? '').trim();
+            if (!raw) return { id: null, raw: '' };
+            const candidates = [cleanHuKey(raw)];
+            const tokens = raw.replace(/\\/g, '').match(/(?:HU|HP|US)[-_][A-Za-z0-9][A-Za-z0-9_.-]*/gi) || [];
+            candidates.push(...tokens.map(cleanHuKey));
+            for (const key of candidates) {
+                const id = huByKey.get(key);
+                if (id) return { id, raw };
+            }
+            return { id: null, raw };
+        };
 
         // Obtener suite sintética Exploratoria
         let suiteId = run.suite_id;
@@ -732,7 +782,9 @@ router.post('/sessions/:runId/import-flows', upload.single('xlsx'), async (req, 
 
         // Procesar filas y crear flujos
         let imported = 0;
+        let linkedHus = 0;
         const errors = [];
+        const warnings = [];
 
         for (let i = 1; i < data.length; i++) {
             const row = data[i];
@@ -741,6 +793,12 @@ router.post('/sessions/:runId/import-flows', upload.single('xlsx'), async (req, 
 
             const steps = colSteps !== -1 ? sanitizeInput(row[colSteps]) : '';
             const expected = colExpected !== -1 ? sanitizeInput(row[colExpected]) : '';
+            const hu = colHu !== -1 ? resolveHuId(row[colHu]) : { id: null, raw: '' };
+            if (hu.raw && !hu.id) {
+                warnings.push(
+                    `Fila ${i + 1}: la HU "${String(hu.raw).slice(0, 80)}" no existe en el proyecto; el flujo se importó sin vínculo.`
+                );
+            }
 
             try {
                 // Generar key_id para el flujo
@@ -756,12 +814,13 @@ router.post('/sessions/:runId/import-flows', upload.single('xlsx'), async (req, 
                 // Crear test case exploratorio (assigned_to = usuario que importa)
                 const tcRes = await query(
                     `INSERT INTO qa_test_cases
-                        (suite_id, title, steps, expected_result, is_exploratory, created_by, updated_by, key_id, project_id, priority, severity, assigned_to)
-                     VALUES (?, ?, ?, ?, true, ?, ?, ?, ?, 'Media', 'Media', ?)
+                        (suite_id, title, steps, expected_result, is_exploratory, created_by, updated_by, key_id, project_id, priority, severity, assigned_to, us_id)
+                     VALUES (?, ?, ?, ?, true, ?, ?, ?, ?, 'Media', 'Media', ?, ?)
                      RETURNING id`,
-                    [suiteId, title, steps, expected, req.user.id, req.user.id, keyId, run.project_id, req.user.id]
+                    [suiteId, title, steps, expected, req.user.id, req.user.id, keyId, run.project_id, req.user.id, hu.id]
                 );
                 const tcId = tcRes.rows[0].id;
+                if (hu.id) linkedHus++;
 
                 // Vincular al run con ejecución PENDING (tester se asigna al ejecutar)
                 await query(
@@ -784,7 +843,9 @@ router.post('/sessions/:runId/import-flows', upload.single('xlsx'), async (req, 
         res.json({
             ok: true,
             imported,
+            linked_hus: linkedHus,
             total_rows: data.length - 1,
+            warnings: warnings.length > 0 ? warnings : undefined,
             errors: errors.length > 0 ? errors : undefined
         });
     } catch (err) {

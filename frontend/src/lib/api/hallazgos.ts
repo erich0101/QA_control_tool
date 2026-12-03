@@ -18,6 +18,8 @@ export interface HallazgoInput {
   component?: string;
   /** Sesión exploratoria donde se creó el hallazgo (opcional). */
   exploratory_run_id?: number | null;
+  /** HU a la que pertenece el hallazgo (opcional). */
+  us_id?: number | null;
 }
 
 export type HallazgoPatch = Omit<HallazgoInput, 'project_id' | 'title'> & { title?: string };

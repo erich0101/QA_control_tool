@@ -16,6 +16,7 @@ import {
   Ticket,
   Trash2,
   TriangleAlert,
+  Upload,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -59,7 +60,8 @@ interface SessionDetailProps {
   canAddHallazgo: boolean;
   onBack: () => void;
   onAddFlow: () => void;
-  onAddHallazgo: () => void;
+  onImportFlows: () => void;
+  onAddHallazgo: (usId?: number | null) => void;
   onFinish: () => void;
   onDeleteSession: () => void;
   onToggleCoverage: (ready: boolean) => void;
@@ -114,6 +116,7 @@ export function SessionDetail({
   canAddHallazgo,
   onBack,
   onAddFlow,
+  onImportFlows,
   onAddHallazgo,
   onFinish,
   onDeleteSession,
@@ -282,65 +285,104 @@ export function SessionDetail({
   });
 
   /**
-   * Agrupación por HU: solo se activa si al menos un flujo ya está vinculado.
+   * Agrupación por HU: se activa si algún flujo o hallazgo ya está vinculado.
+   * Dentro de cada bloque, flujos y hallazgos se ordenan cronológicamente por
+   * fecha de creación para llevar el control semántico de la sesión.
    * Las sesiones históricas sin HU conservan la tabla plana de siempre.
    */
-  const hasHuGroups = flows.some((flow) => flow.us_id);
+  const hasHuGroups =
+    flows.some((flow) => flow.us_id) || hallazgos.some((hallazgo) => hallazgo.us_id);
+
+  const rowUsId = (row: Row) =>
+    row.kind === 'flow' ? (row.flow.us_id ?? null) : (row.hallazgo.us_id ?? null);
+
+  const rowUsMeta = (row: Row) =>
+    row.kind === 'flow'
+      ? { key: row.flow.us_key ?? null, title: row.flow.us_title ?? null }
+      : { key: row.hallazgo.us_key ?? null, title: row.hallazgo.us_title ?? null };
+
+  const rowCreatedAt = (row: Row) => {
+    const raw = row.kind === 'flow' ? row.flow.created_at : row.hallazgo.created_at;
+    const time = raw ? new Date(raw).getTime() : 0;
+    return Number.isNaN(time) ? 0 : time;
+  };
+
   const tableGroups = (() => {
     if (!hasHuGroups) return undefined;
-    const flowGroups = new Map<string, { label: string; title: string; rows: Row[] }>();
+
+    const groupsMap = new Map<
+      string,
+      { usId: number | null; label: string; title: string; rows: Row[] }
+    >();
+
     for (const row of filteredRows) {
-      if (row.kind !== 'flow') continue;
-      const key = row.flow.us_id ? `us-${row.flow.us_id}` : 'sin-hu';
-      const current = flowGroups.get(key) ?? {
-        label: row.flow.us_key ?? 'Sin HU',
-        title: row.flow.us_title ?? 'Sin vincular',
+      const usId = rowUsId(row);
+      const meta = rowUsMeta(row);
+      const key = usId ? `us-${usId}` : 'sin-hu';
+      const current = groupsMap.get(key) ?? {
+        usId,
+        label: meta.key ?? (usId ? `HU #${usId}` : 'SIN HU'),
+        title: meta.title ?? (usId ? '' : 'Sin vincular'),
         rows: [],
       };
       current.rows.push(row);
-      flowGroups.set(key, current);
+      groupsMap.set(key, current);
     }
-    const groups = [...flowGroups.entries()]
+
+    return [...groupsMap.entries()]
       .sort(([a], [b]) => {
         if (a === 'sin-hu') return 1;
         if (b === 'sin-hu') return -1;
         return a.localeCompare(b);
       })
-      .map(([id, group]) => ({
-        id,
-        header: (
-          <span className="flex flex-wrap items-center gap-2">
-            <Badge tone={id === 'sin-hu' ? 'warn' : 'brand'} className="shrink-0">
-              {id === 'sin-hu' ? 'SIN HU' : 'HU'}
-            </Badge>
-            <span className="font-semibold text-fg">{group.label}</span>
-            <span className="text-fg-muted">{group.title}</span>
-            <span className="text-caption text-fg-subtle">
-              {group.rows.length} flujo{group.rows.length === 1 ? '' : 's'}
-            </span>
-          </span>
-        ),
-        rows: group.rows,
-      }));
+      .map(([id, group]) => {
+        const flowCount = group.rows.filter((row) => row.kind === 'flow').length;
+        const hallazgoCount = group.rows.length - flowCount;
 
-    const hallazgoRows = filteredRows.filter((row) => row.kind === 'hallazgo');
-    if (hallazgoRows.length > 0) {
-      groups.push({
-        id: 'hallazgos',
-        header: (
-          <span className="flex flex-wrap items-center gap-2">
-            <Badge tone="brand" className="shrink-0">
-              HALLAZGOS
-            </Badge>
-            <span className="text-caption text-fg-subtle">
-              {hallazgoRows.length} hallazgo{hallazgoRows.length === 1 ? '' : 's'}
+        // Cronológico dentro del bloque: más antiguo primero.
+        group.rows.sort(
+          (a, b) =>
+            rowCreatedAt(a) - rowCreatedAt(b) ||
+            a.rowId.localeCompare(b.rowId, undefined, { numeric: true }),
+        );
+
+        return {
+          id,
+          header: (
+            <span className="flex flex-wrap items-center gap-2">
+              <Badge tone={id === 'sin-hu' ? 'warn' : 'brand'} className="shrink-0">
+                {id === 'sin-hu' ? 'SIN HU' : 'HU'}
+              </Badge>
+              <span className="font-semibold text-fg">{group.label}</span>
+              {group.title ? <span className="text-fg-muted">{group.title}</span> : null}
+              <span className="text-caption text-fg-subtle">
+                {flowCount} flujo{flowCount === 1 ? '' : 's'} · {hallazgoCount} hallazgo
+                {hallazgoCount === 1 ? '' : 's'}
+              </span>
+              {!isFinished && canAddHallazgo ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto h-7 text-warn"
+                  title={
+                    group.usId
+                      ? `Agregar hallazgo en ${group.label}`
+                      : 'Agregar hallazgo sin HU'
+                  }
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onAddHallazgo(group.usId);
+                  }}
+                >
+                  <Bug />
+                  Hallazgo
+                </Button>
+              ) : null}
             </span>
-          </span>
-        ),
-        rows: hallazgoRows,
+          ),
+          rows: group.rows,
+        };
       });
-    }
-    return groups;
   })();
 
   const changeType = (value: string) => {
@@ -467,8 +509,12 @@ export function SessionDetail({
                 <Plus />
                 Agregar flujo
               </Button>
+              <Button variant="secondary" size="sm" onClick={onImportFlows}>
+                <Upload />
+                Importar flujos
+              </Button>
               {canAddHallazgo ? (
-                <Button variant="secondary" size="sm" onClick={onAddHallazgo}>
+                <Button variant="secondary" size="sm" onClick={() => onAddHallazgo()}>
                   <Bug />
                   Agregar hallazgo
                 </Button>
@@ -909,7 +955,7 @@ export function SessionDetail({
                     Agregar flujo
                   </Button>
                   {canAddHallazgo ? (
-                    <Button variant="secondary" onClick={onAddHallazgo}>
+                    <Button variant="secondary" onClick={() => onAddHallazgo()}>
                       <Bug />
                       Agregar hallazgo
                     </Button>
